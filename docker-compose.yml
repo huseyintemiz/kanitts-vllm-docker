@@ -1,0 +1,41 @@
+services:
+  kanitts:
+    build:
+      context: .
+      dockerfile: Dockerfile.uv
+    image: kanitts-vllm:latest
+    container_name: kanitts-vllm
+    ports:
+      - "8000:8000"
+    # GPU support - requires NVIDIA Container Toolkit
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, compute, utility]
+    # Environment variables for tuning
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+    # Mount for model caching (optional - speeds up restarts)
+    volumes:
+      - huggingface-cache:/root/.cache/huggingface
+      - nemo-cache:/root/.cache/nemo
+    # Restart policy
+    restart: unless-stopped
+    # Health check
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 30s
+      retries: 3
+      start_period: 120s
+    # Shared memory size for PyTorch
+    shm_size: '16gb'
+
+volumes:
+  huggingface-cache:
+  nemo-cache:

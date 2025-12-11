@@ -322,13 +322,10 @@ async def openai_speech(request: OpenAISpeechRequest):
                 )
 
                 # Finalize and get audio
-                audio_writer.finalize()
+                full_audio = audio_writer.finalize()
 
-                if not audio_writer.audio_chunks:
+                if full_audio is None or len(full_audio) == 0:
                     raise HTTPException(status_code=500, detail="No audio generated")
-
-                # Concatenate all chunks
-                full_audio = np.concatenate(audio_writer.audio_chunks)
 
             # Return based on response_format
             if request.response_format == "pcm":
