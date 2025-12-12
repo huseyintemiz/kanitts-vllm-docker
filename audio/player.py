@@ -1,12 +1,15 @@
 """Audio player for LLM-generated speech tokens"""
 
 import torch
+import numpy as np
+from scipy import signal
 from nemo.collections.tts.models import AudioCodecModel
 
 from config import (
     TOKENIZER_LENGTH, START_OF_TEXT, END_OF_TEXT,
     START_OF_SPEECH, END_OF_SPEECH, START_OF_HUMAN, END_OF_HUMAN,
-    START_OF_AI, END_OF_AI, PAD_TOKEN, AUDIO_TOKENS_START, CODEBOOK_SIZE
+    START_OF_AI, END_OF_AI, PAD_TOKEN, AUDIO_TOKENS_START, CODEBOOK_SIZE,
+    SAMPLE_RATE, TARGET_SAMPLE_RATE
 )
 
 
@@ -111,3 +114,17 @@ class LLMAudioPlayer:
             output_audio = reconstructed_audio.cpu().detach().numpy().squeeze()
 
         return output_audio
+
+    @staticmethod
+    def resample_audio(audio, orig_sr=SAMPLE_RATE, target_sr=TARGET_SAMPLE_RATE):
+        """Resample audio from original sample rate to target sample rate"""
+        if orig_sr == target_sr:
+            return audio
+
+        # Calculate the number of samples in the resampled audio
+        num_samples = int(len(audio) * target_sr / orig_sr)
+
+        # Use scipy.signal.resample for high-quality resampling
+        resampled = signal.resample(audio, num_samples)
+
+        return resampled.astype(audio.dtype)

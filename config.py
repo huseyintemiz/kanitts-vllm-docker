@@ -17,7 +17,8 @@ AUDIO_TOKENS_START = TOKENIZER_LENGTH + 10
 
 # Audio configuration
 CODEBOOK_SIZE = 4032
-SAMPLE_RATE = 22050
+SAMPLE_RATE = 22050  # Codec native sample rate
+TARGET_SAMPLE_RATE = 8000  # Default output sample rate (resampled from 22050)
 
 # Streaming configuration
 CHUNK_SIZE = 25  # Number of new frames to output per iteration

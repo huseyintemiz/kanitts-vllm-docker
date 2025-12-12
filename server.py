@@ -13,7 +13,7 @@ import json
 
 from audio import LLMAudioPlayer, StreamingAudioWriter
 from generation.vllm_generator import VLLMTTSGenerator
-from config import CHUNK_SIZE, LOOKBACK_FRAMES, TEMPERATURE, TOP_P, MAX_TOKENS, LONG_FORM_THRESHOLD_SECONDS, LONG_FORM_SILENCE_DURATION, LONG_FORM_CHUNK_DURATION
+from config import CHUNK_SIZE, LOOKBACK_FRAMES, TEMPERATURE, TOP_P, MAX_TOKENS, LONG_FORM_THRESHOLD_SECONDS, LONG_FORM_SILENCE_DURATION, LONG_FORM_CHUNK_DURATION, SAMPLE_RATE, TARGET_SAMPLE_RATE
 
 from nemo.utils.nemo_logging import Logger
 
@@ -53,6 +53,8 @@ class OpenAISpeechRequest(BaseModel):
     voice: Literal["andrew", "katie"] = Field(default="andrew", description="Voice to use (use 'random' to omit voice prefix)")
     response_format: Literal["wav", "pcm"] = Field(default="wav", description="Audio format: wav or pcm")
     stream_format: Optional[Literal["sse", "audio"]] = Field(default=None, description="Use 'sse' for Server-Sent Events streaming")
+    # Audio configuration
+    target_sample_rate: Optional[int] = Field(default=TARGET_SAMPLE_RATE, description="Target sample rate for output audio (e.g., 8000, 16000, 22050, 44100)")
     # Long-form generation parameters
     enable_long_form: Optional[bool] = Field(default=True, description="Auto-detect and use long-form generation for texts >15s")
     max_chunk_duration: Optional[float] = Field(default=12.0, description="Max duration per chunk in long-form mode (seconds)")
@@ -96,6 +98,24 @@ async def openai_speech(request: OpenAISpeechRequest):
     - Without stream_format: Returns complete audio file (WAV or PCM)
     - With stream_format="sse": Returns Server-Sent Events with audio chunks
     """
+    # Log incoming request details
+    from datetime import datetime
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    print("\n" + "="*80)
+    print(f"📥 INCOMING REQUEST [{timestamp}]")
+    print("="*80)
+    print(f"Input text: {request.input[:100]}{'...' if len(request.input) > 100 else ''}")
+    print(f"Full text length: {len(request.input)} characters")
+    print(f"Model: {request.model}")
+    print(f"Voice: {request.voice}")
+    print(f"Response format: {request.response_format}")
+    print(f"Stream format: {request.stream_format}")
+    print(f"Target sample rate: {request.target_sample_rate} Hz")
+    print(f"Enable long form: {request.enable_long_form}")
+    print(f"Max chunk duration: {request.max_chunk_duration}s")
+    print(f"Silence duration: {request.silence_duration}s")
+    print("="*80 + "\n")
+
     if not generator or not player:
         raise HTTPException(status_code=503, detail="TTS models not initialized")
 
@@ -166,7 +186,8 @@ async def openai_speech(request: OpenAISpeechRequest):
 
                             # Add silence between chunks (except after last chunk)
                             if i < total_chunks - 1:
-                                silence_samples = int((request.silence_duration or LONG_FORM_SILENCE_DURATION) * 22050)
+                                # Generate silence at native rate, will be resampled later
+                                silence_samples = int((request.silence_duration or LONG_FORM_SILENCE_DURATION) * SAMPLE_RATE)
                                 silence = np.zeros(silence_samples, dtype=np.float32)
                                 chunk_queue.put(("chunk", silence))
 
@@ -230,8 +251,11 @@ async def openai_speech(request: OpenAISpeechRequest):
                     )
 
                     if msg_type == "chunk":
+                        # Resample from 22050 Hz to target sample rate
+                        resampled_data = player.resample_audio(data, SAMPLE_RATE, request.target_sample_rate)
+
                         # Convert numpy array to int16 PCM
-                        pcm_data = (data * 32767).astype(np.int16)
+                        pcm_data = (resampled_data * 32767).astype(np.int16)
 
                         # Encode as base64
                         audio_base64 = base64.b64encode(pcm_data.tobytes()).decode('utf-8')
@@ -322,10 +346,16 @@ async def openai_speech(request: OpenAISpeechRequest):
                 )
 
                 # Finalize and get audio
-                full_audio = audio_writer.finalize()
+                audio_writer.finalize()
 
-                if full_audio is None or len(full_audio) == 0:
+                if not audio_writer.audio_chunks:
                     raise HTTPException(status_code=500, detail="No audio generated")
+
+                # Concatenate all chunks
+                full_audio = np.concatenate(audio_writer.audio_chunks)
+
+            # Resample to target sample rate
+            full_audio = player.resample_audio(full_audio, SAMPLE_RATE, request.target_sample_rate)
 
             # Return based on response_format
             if request.response_format == "pcm":
@@ -336,7 +366,7 @@ async def openai_speech(request: OpenAISpeechRequest):
                     media_type="application/octet-stream",
                     headers={
                         "Content-Type": "application/octet-stream",
-                        "X-Sample-Rate": "22050",
+                        "X-Sample-Rate": str(request.target_sample_rate),
                         "X-Channels": "1",
                         "X-Bit-Depth": "16"
                     }
@@ -344,7 +374,7 @@ async def openai_speech(request: OpenAISpeechRequest):
             else:  # wav
                 # Convert to WAV bytes
                 wav_buffer = io.BytesIO()
-                wav_write(wav_buffer, 22050, full_audio)
+                wav_write(wav_buffer, request.target_sample_rate, full_audio)
                 wav_buffer.seek(0)
 
                 return Response(

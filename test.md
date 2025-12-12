@@ -18,3 +18,17 @@
     -H "Content-Type: application/json" \
     -d '{"input": "Hello, this is a test.", "voice": "katie"}' \
     --output test_katie.wav
+
+
+
+
+
+    docker compose down
+
+    # from cache
+    docker compose build
+    
+    #from scratch
+    docker compose build --no-cache
+    
+    docker compose up
